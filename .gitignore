@@ -1,0 +1,9 @@
+# GRID exports and compressed data must stay outside the repository.
+*.csv
+*.zst
+/data/
+/grid_data/
+/grid-data/
+__pycache__/
+.pytest_cache/
+.idea/workspace.xml
