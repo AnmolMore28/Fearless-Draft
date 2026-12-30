@@ -1,6 +1,7 @@
 """Role inference and recency-weighted champion pools for GRID rosters."""
 import re
 from collections import Counter, OrderedDict, defaultdict
+from itertools import permutations
 from dataclasses import dataclass, field
 from datetime import date as date_type, datetime, timedelta
 
@@ -352,43 +353,52 @@ def build_team_pools(rows, team_name, games_meta=None, *, half_life=0, last_n=0,
     return pools_from_games(games, half_life, assignments, min_games)
 
 
+def player_role_votes(games):
+    """Count, per player, the usual role of every champion they played."""
+    votes = defaultdict(Counter)
+    for game in games:
+        for player_id, _, champion in game.players:
+            role = _CHAMPION_ROLE_LOOKUP.get(champion.casefold()) if champion else None
+            if role:
+                votes[player_id][role] += 1
+    return votes
+
+
+def latest_lineup(games, votes):
+    """Give the players of the most recent game one role each, best fit overall.
+
+    Every possible player-to-role arrangement is scored by the share of each
+    player's games on that role's champions, so nobody can appear twice.
+    """
+    if not games:
+        return {}
+    latest = list(OrderedDict.fromkeys(player_id for player_id, _, _ in games[-1].players))[:len(ROLES)]
+    players = latest + [None] * (len(ROLES) - len(latest))
+
+    def fit(arrangement):
+        return sum(votes[player][role] / sum(votes[player].values())
+                   for role, player in zip(ROLES, arrangement) if player and votes.get(player))
+
+    best = max(permutations(players), key=fit)
+    return {role: player for role, player in zip(ROLES, best) if player}
+
+
 def build_team(rows, team_name, games_meta=None, *, half_life=0, last_n=0,
                since=None, min_patch=None, role_overrides=None, min_games=1,
                window_days=0):
     """Return (pools, default lineup) for a team, both from the same game window."""
     games, assignments = _windowed_games_and_roles(
         rows, team_name, games_meta, last_n, since, min_patch, role_overrides, window_days)
-    return pools_from_games(games, half_life, assignments, min_games), default_lineup(games, assignments)
-
-
-def default_lineup(games, role_assignments):
-    """Choose one player per role, taken from the team's most recent game.
-
-    Returns {role: player_id}. Roles the latest lineup cannot fill are given to
-    the most recently seen remaining players.
-    """
-    if not games:
-        return {}
-    latest = list(OrderedDict.fromkeys(player_id for player_id, _, _ in games[-1].players))
-    by_champions = any(role_assignments.get(player_id, RoleAssignment(None, "")).method == "champions"
-                       for player_id in latest)
-    lineup = {}
-    if len(latest) == len(ROLES) and not by_champions:
-        lineup = dict(zip(ROLES, latest))
-    else:
-        for player_id in latest:
-            role = role_assignments.get(player_id, RoleAssignment(None, "")).role
-            if role and role not in lineup:
-                lineup[role] = player_id
-    seen = list(OrderedDict.fromkeys(
-        player_id for game in reversed(games) for player_id, _, _ in game.players))
-    for role in ROLES:
-        if role in lineup:
-            continue
-        spare = next((player_id for player_id in seen if player_id not in lineup.values()), None)
-        if spare is not None:
-            lineup[role] = spare
-    return {role: lineup[role] for role in ROLES if role in lineup}
+    votes = player_role_votes(games)
+    lineup = latest_lineup(games, votes)
+    lineup_roles = {player_id: role for role, player_id in lineup.items()}
+    pools = pools_from_games(games, half_life, assignments, min_games)
+    for player in pools:
+        # Substitutes may share a role, so each player keeps their own usual one.
+        if player.role_method != "manual":
+            player.role = lineup_roles.get(player.player_id) or _majority_role(votes.get(player.player_id))
+            player.role_method = "champions" if player.role else "unassigned"
+    return pools, lineup
 
 
 def lineup_to_engine(team_pools, lineup):

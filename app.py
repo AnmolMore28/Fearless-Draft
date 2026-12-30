@@ -1,14 +1,14 @@
 import streamlit as st
 
 from data_loader import get_teams, read_games, read_rosters
-from engine import ROLES, forecast, key_bans, remaining
+from engine import ROLES, key_bans, remaining
 from pools import build_team, lineup_to_engine
 
 DEFAULT_TEAM = "Cloud9 Kia"
 
 st.set_page_config(page_title="Fearless Stress Test", layout="wide")
 st.title("Fearless Stress Test")
-st.write("See which of your players runs out of champions before the series ends.")
+st.write("See each player's remaining usual champions after earlier picks are removed.")
 
 
 @st.cache_data(show_spinner="Loading GRID rosters...")
@@ -44,7 +44,6 @@ with st.sidebar:
         st.caption("games.csv has no dates; using game order instead.")
         window_days = 0
         last_n = st.number_input("Only count the last N games (0 = all)", 0, 500, 30, step=5)
-    min_games = st.number_input("Minimum games for a champion to count", 1, 20, 2)
 
 
 def default_team_index(label, team_names):
@@ -68,7 +67,7 @@ for column, label in zip(team_columns, ("Your team", "Opponent")):
 def team_lineup(column, team_name, key):
     """Show role-labelled pools and let the user pick exactly one player per role."""
     pools, default = build_team(rows, team_name, games_meta,
-                                window_days=window_days, last_n=last_n, min_games=min_games)
+                                window_days=window_days, last_n=last_n, min_games=2)
     if not pools:
         return None, None, None
     by_id = {player.player_id: player for player in pools}
@@ -90,15 +89,13 @@ def team_lineup(column, team_name, key):
                 format_func=player_label,
                 key=f"{key}-{role}-{team_name}",
             )
-        methods = sorted({player.role_method for player in pools})
-        st.caption(f"Defaults are the players from the team's most recent game. Roles inferred by: {', '.join(methods)}.")
+        st.caption(f"Defaults are the players from the team's most recent game. Roles are estimated from the champions each player uses.")
 
-        st.subheader(f"{team_name} champion pools")
-        for role in ROLES:
-            player = by_id[lineup[role]]
-            st.markdown(f"**{role} - {player.player_name}**")
-            st.write(", ".join(f"{stat.name} ({stat.games})" for stat in player.champions)
-                     or "No champion meets the minimum games in this window.")
+    if len(set(lineup.values())) < len(lineup):
+        with column:
+            st.error("The same player is chosen for two roles. Pick five different players.")
+        st.stop()
+
     slots, labels = lineup_to_engine(pools, lineup)
     return pools, slots, labels
 
@@ -109,41 +106,37 @@ if not our_pools or not their_pools:
     st.error("The selected team has no games inside the chosen window.")
     st.stop()
 
-st.caption("Roles come from roster order in each game, checked against a champion-role table.")
+if has_dates:
+    window_description = f"the last {window_days} days" if window_days else "all available games"
+else:
+    window_description = f"the last {last_n} games" if last_n else "all available games"
+st.caption(f"Usual champions are those played in at least two games within {window_description}.")
 
 st.subheader("Series so far")
-best_of = st.radio("Series length", [3, 5], index=1, horizontal=True, format_func=lambda n: f"Best of {n}")
 everyone = sorted({champion for team in (ours, theirs) for pool in team.values()
                    for champion, _ in pool})
 used = st.multiselect("Champions already picked in earlier games (both teams)", everyone)
-next_game = st.number_input("Next game number", 1, best_of, min(len(used) // 10 + 1, best_of))
 
+st.subheader("Remaining usual champions")
+remaining_ours = {role: remaining(ours[role], used) for role in ROLES}
+counts = {role: len(pool) for role, pool in remaining_ours.items()}
+for role in ROLES:
+    names = [champion for champion, _ in remaining_ours[role]]
+    st.markdown(f"**{role} - {our_labels[role]}**")
+    st.write(f"{len(names)} remaining: {', '.join(names) or 'None'}")
 
-@st.cache_data(show_spinner="Simulating series...")
-def cached_forecast(ours, theirs, used, next_game, best_of):
-    return forecast(dict(ours), dict(theirs), list(used), next_game, best_of)
-
-
-def frozen(slots):
-    return tuple((slot, tuple(pool)) for slot, pool in slots.items())
-
-
-result = cached_forecast(frozen(ours), frozen(theirs), tuple(used), next_game, best_of)
-
-st.subheader("Chance a player has no pool pick left")
-st.table({f"Game {g}": {f"{slot} - {our_labels[slot]}": f"{p:.0%}" for slot, p in row.items()}
-          for g, row in result.items()})
-
-last = result[best_of]
-worst = max(ours, key=last.get)
-if last[worst] >= 0.2:
-    left = ", ".join(champion for champion, _ in remaining(ours[worst], used)) or "nothing"
-    st.error(f"{worst} ({our_labels[worst]}) is the weak point: {last[worst]:.0%} risk by game {best_of}. Left now: {left}.")
+lowest_count = min(counts.values())
+lowest_players = [f"{role} ({our_labels[role]})" for role, count in counts.items()
+                  if count == lowest_count]
+if lowest_count == 0:
+    st.warning(f"No usual champions remain for {', '.join(lowest_players)} (0 remaining).")
 else:
-    st.success("Every player holds up in most simulated series.")
+    st.warning(f"Fewest remaining usual champions: {', '.join(lowest_players)} ({lowest_count} left).")
 
 st.subheader("Bans that squeeze the opponent")
-for champ, role, after in key_bans(theirs, used):
+shown = set()
+for champ, role, after in key_bans(theirs, used, top=10):
+    if champ in shown or len(shown) == 5:
+        continue
+    shown.add(champ)
     st.write(f"Ban **{champ}**. {role} ({their_labels[role]}) would have {after} pool picks left.")
-
-st.caption("A simulation, not a prediction: more frequently played champions are favoured, and bans against you are random.")

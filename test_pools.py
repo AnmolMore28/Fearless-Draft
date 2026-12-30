@@ -169,3 +169,16 @@ def test_manual_role_override_is_reported():
 
     assert pools[0].role == "Mid"
     assert pools[0].role_method == "manual"
+
+def test_lineup_never_repeats_a_player_even_with_substitutes():
+    def game(number, players):
+        return [{"team_name": "Test Team", "series_id": "s", "game_id": str(number),
+                 "game_number": str(number), "player_id": name, "player_name": name,
+                 "character_name": champion} for name, champion in players]
+
+    rest = [("top", "Gnar"), ("jungle", "Vi"), ("bot", "Jinx"), ("support", "Rell")]
+    rows = game(1, rest + [("old_mid", "Azir")]) + game(2, rest + [("new_mid", "Ahri")])
+    pools, lineup = build_team(rows, "Test Team")
+    assert lineup == {"Top": "top", "Jungle": "jungle", "Mid": "new_mid",
+                      "Bot": "bot", "Support": "support"}
+    assert {p.player_id: p.role for p in pools}["old_mid"] == "Mid"
