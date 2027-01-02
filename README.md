@@ -8,7 +8,7 @@ In Fearless Draft, a champion picked earlier in a series cannot be picked again.
 4. Start: `streamlit run app.py`
 
 ## What we tested
-We compared a simulation with a simple count of remaining champions on past pro games. The count did better at picking out which players went outside their usual pool (AUC 0.609 vs 0.551, where 0.5 is guessing; 100 simulation runs, full history). So the main screen uses the count, over a recent time window.
+We compared a simulation with a simple count of remaining champions on past pro games. The count did better at picking out which players went outside their usual pool (AUC 0.632 vs 0.551, where 0.5 is guessing; 100 simulation runs, full history). So the main screen uses the count, over a recent time window.
 
 ## Limits
 The signal is modest, roles are estimated, and no coach has tested it yet.
