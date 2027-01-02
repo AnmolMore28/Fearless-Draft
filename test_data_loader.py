@@ -60,3 +60,11 @@ def test_read_games_detects_alternative_metadata_columns(tmp_path):
             winner_team_id="team-1",
         ),
     }
+
+def test_valorant_rows_are_ignored(tmp_path):
+    from data_loader import get_teams
+
+    meta = tmp_path / "meta"
+    meta.mkdir()
+    (meta / "rosters.csv").write_text("title,team_name\nlol,League Team\nval,Valorant Team\n", encoding="utf-8")
+    assert get_teams(tmp_path) == ["League Team"]

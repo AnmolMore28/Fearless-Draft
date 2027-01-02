@@ -20,10 +20,15 @@ def _rosters_path(data_dir=None):
     return Path(data_dir) / "meta" / "rosters.csv"
 
 
+def _is_lol(row):
+    """The GRID export mixes VALORANT and League rows; keep League only."""
+    return (row.get("title") or "lol").strip().casefold() == "lol"
+
+
 def _read_rosters(data_dir=None):
     path = _rosters_path(data_dir)
     with path.open(newline="", encoding="utf-8-sig") as roster_file:
-        return list(csv.DictReader(roster_file))
+        return [row for row in csv.DictReader(roster_file) if _is_lol(row)]
 
 
 def read_rosters(data_dir=None):
@@ -60,7 +65,7 @@ def read_games(data_dir=None):
 
         for row in reader:
             game_id = (row.get(game_id_column) or "").strip()
-            if not game_id:
+            if not game_id or not _is_lol(row):
                 continue
 
             result[game_id] = GameMeta(
